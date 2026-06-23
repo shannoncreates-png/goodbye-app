@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://goodbyedearthing.com/sitemap.xml
