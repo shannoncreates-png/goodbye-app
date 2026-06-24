@@ -2,6 +2,17 @@ import { NextRequest } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { anthropic } from "@/lib/anthropic";
 
+function extractJson(text: string): object | null {
+  const clean = text.replace(/```json|```/g, "").trim();
+  const match = clean.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    return JSON.parse(match[0]);
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const { itemInfo } = await req.json();
@@ -10,68 +21,63 @@ export async function POST(req: NextRequest) {
       return new Response(JSON.stringify({ error: "Missing itemInfo" }), { status: 400 });
     }
 
-    const prompt = `You are a resale pricing expert. Search for current sold listings to value this item:
+    const prompt = `You are a resale pricing expert with access to web search. Your job is to find REAL recent sold listings for this item and give a precise valuation.
 
 Item: ${itemInfo.itemDescription}
 Category: ${itemInfo.category}
 Condition: ${itemInfo.condition} — ${itemInfo.conditionNotes}
-Search query to use: "${itemInfo.searchQuery}"
 
-Use your web search tool to search eBay sold listings, Poshmark, Depop, or similar platforms. Find 3-5 recent comparable sales. Then give a precise, evidence-based valuation.
+Search eBay completed/sold listings, Poshmark sold comps, and Depop for this exact item. Use the search query: "${itemInfo.searchQuery}"
 
-Respond ONLY in JSON, no markdown:
-{
-  "estimatedValue": <your best single estimate in USD as a number>,
-  "valueLow": <conservative estimate as a number>,
-  "valueHigh": <optimistic estimate as a number>,
-  "comparableSales": ["<sale description and price>", "<sale 2>", "<sale 3>"],
-  "reasoning": "<2-3 sentences citing what you found in your search>",
-  "bestPlatform": "<eBay|Facebook Marketplace|Poshmark|ThredUp|Depop|Local consignment|Donation only>",
-  "sellability": "<High|Medium|Low>",
-  "searchedFor": "<the query you actually searched>"
-}`;
+Also try variations if needed (e.g. without size, with different condition terms).
+
+After searching, return ONLY a JSON object with no markdown fences and no other text:
+{"estimatedValue":NUMBER,"valueLow":NUMBER,"valueHigh":NUMBER,"comparableSales":["description — $price platform date","..."],"reasoning":"2-3 sentences citing actual sales found","bestPlatform":"eBay|Poshmark|Facebook Marketplace|Depop|ThredUp|Local consignment|Donation only","sellability":"High|Medium|Low"}
+
+All values must be numbers (no dollar signs). comparableSales must be real listings you found, not estimates.`;
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
+        const send = (data: object) =>
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+
         try {
-          let fullText = "";
-          let stepSent = 0;
+          send({ step: 2 });
 
-          // Signal step 1 complete → starting step 2
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ step: 2 })}\n\n`));
-          stepSent = 2;
+          // Use beta API for web search access
+          const response = await (anthropic as Anthropic).messages.create(
+            {
+              model: "claude-sonnet-4-6",
+              max_tokens: 2000,
+              tools: [{ type: "web_search_20250305" as const, name: "web_search" }],
+              messages: [{ role: "user", content: prompt }],
+            },
+            { headers: { "anthropic-beta": "web-search-2025-03-05" } }
+          );
 
-          const response = await anthropic.messages.create({
-            model: "claude-sonnet-4-6",
-            max_tokens: 1500,
-            tools: [{ type: "web_search_20250305" as const, name: "web_search" }],
-            messages: [{ role: "user", content: prompt }],
-            stream: false,
-          }) as Anthropic.Message;
+          send({ step: 3 });
 
-          // Signal step 3 (calculating)
-          if (stepSent < 3) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ step: 3 })}\n\n`));
-          }
-
-          const textBlocks = response.content
+          // Collect all text blocks from the final response
+          const allText = response.content
             .filter((b): b is Anthropic.TextBlock => b.type === "text")
             .map((b) => b.text)
-            .join("");
+            .join("\n");
 
-          fullText = textBlocks.replace(/```json|```/g, "").trim();
-          const jsonMatch = fullText.match(/\{[\s\S]*\}/);
-          if (!jsonMatch) throw new Error("No JSON in response");
+          const result = extractJson(allText);
 
-          const result = JSON.parse(jsonMatch[0]);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ result })}\n\n`));
-          controller.enqueue(encoder.encode(`data: [DONE]\n\n`));
+          if (!result) {
+            // Log raw for debugging
+            console.error("No JSON extracted. Raw response:", allText.slice(0, 500));
+            throw new Error(`Could not parse valuation JSON. Raw: ${allText.slice(0, 200)}`);
+          }
+
+          send({ result });
+          send({ done: true });
           controller.close();
         } catch (err) {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ error: String(err) })}\n\n`)
-          );
+          console.error("valuate stream error:", err);
+          send({ error: err instanceof Error ? err.message : String(err) });
           controller.close();
         }
       },
@@ -86,6 +92,6 @@ Respond ONLY in JSON, no markdown:
     });
   } catch (err) {
     console.error("valuate error:", err);
-    return new Response(JSON.stringify({ error: "Failed to valuate item" }), { status: 500 });
+    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
   }
 }

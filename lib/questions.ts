@@ -60,16 +60,6 @@ export const GOODBYE_QUESTIONS = [
     ],
   },
   {
-    id: "replace",
-    question: "If this vanished tonight, would you replace it?",
-    options: [
-      { label: "Immediately, yes", score: 0, emoji: "💨" },
-      { label: "Maybe eventually", score: 2, emoji: "🤔" },
-      { label: "Probably not", score: 4, emoji: "🌀" },
-      { label: "Is this a threat? Please do it", score: 5, emoji: "✨" },
-    ],
-  },
-  {
     id: "moved",
     question: "Did you move this to a new home without using it?",
     options: [

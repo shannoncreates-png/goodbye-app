@@ -98,31 +98,40 @@ export default function Home() {
       const reader = valuateRes.body?.getReader();
       const decoder = new TextDecoder();
       let result: ValuationResult | null = null;
+      let streamError: string | null = null;
 
       if (reader) {
-        while (true) {
+        outer: while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           const chunk = decoder.decode(value);
           const lines = chunk.split("\n").filter((l) => l.startsWith("data: "));
           for (const line of lines) {
             const raw = line.slice(6).trim();
-            if (raw === "[DONE]") break;
+            let parsed: Record<string, unknown>;
             try {
-              const parsed = JSON.parse(raw);
-              if (parsed.step !== undefined) setLoadingStep(parsed.step - 1);
-              if (parsed.result) {
-                result = {
-                  ...parsed.result,
-                  itemDescription: itemInfo.itemDescription,
-                  condition: itemInfo.condition,
-                };
-              }
-              if (parsed.error) throw new Error(parsed.error);
-            } catch {}
+              parsed = JSON.parse(raw);
+            } catch {
+              continue;
+            }
+            if (parsed.step !== undefined) setLoadingStep((parsed.step as number) - 1);
+            if (parsed.result) {
+              result = {
+                ...(parsed.result as ValuationResult),
+                itemDescription: itemInfo.itemDescription,
+                condition: itemInfo.condition,
+              };
+            }
+            if (parsed.error) {
+              streamError = parsed.error as string;
+              break outer;
+            }
+            if (parsed.done) break outer;
           }
         }
       }
+
+      if (streamError) throw new Error(streamError);
 
       if (result) {
         setValueResult(result);

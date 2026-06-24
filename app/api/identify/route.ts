@@ -41,7 +41,9 @@ Respond ONLY in JSON, no markdown:
 
     const raw = message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     const clean = raw.replace(/```json|```/g, "").trim();
-    const result = JSON.parse(clean);
+    const jsonMatch = clean.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error(`No JSON in identify response: ${clean.slice(0, 200)}`);
+    const result = JSON.parse(jsonMatch[0]);
 
     return NextResponse.json(result);
   } catch (err) {
