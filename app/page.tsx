@@ -139,10 +139,18 @@ export default function Home() {
         throw new Error("No result received");
       }
     } catch (err) {
-      console.error(err);
-      setError(
-        "Couldn't assess this item — try a clearer photo or be more specific with the brand/item name."
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("assess error:", msg);
+      // Show specific API errors so they're diagnosable; keep UX message for generic failures
+      if (msg.includes("API key") || msg.includes("authentication") || msg.includes("401")) {
+        setError("API key missing or invalid. Add ANTHROPIC_API_KEY to your .env.local file.");
+      } else if (msg.includes("timeout") || msg.includes("ETIMEDOUT")) {
+        setError("Request timed out — the search took too long. Try again.");
+      } else if (msg.includes("web_search") || msg.includes("beta")) {
+        setError(`Web search error: ${msg}`);
+      } else {
+        setError(`Assessment failed: ${msg.slice(0, 120)}`);
+      }
     } finally {
       setLoading(false);
     }

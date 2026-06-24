@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { anthropic } from "@/lib/anthropic";
 
+export const maxDuration = 60;
+
 function extractJson(text: string): object | null {
   const clean = text.replace(/```json|```/g, "").trim();
   const match = clean.match(/\{[\s\S]*\}/);
